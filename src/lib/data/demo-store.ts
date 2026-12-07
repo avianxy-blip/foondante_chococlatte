@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type {
@@ -32,8 +33,18 @@ interface DemoDb {
   admin: DemoAdmin;
 }
 
-const DB_DIR = path.join(process.cwd(), ".data");
-const DB_PATH = path.join(DB_DIR, "db.json");
+const PRIMARY_DB_DIR = path.join(process.cwd(), ".data");
+// Hosting serverless (Vercel/Lambda) hanya mengizinkan penulisan di os.tmpdir().
+// Fallback ini menjaga Mode Demo tetap tampil saat filesystem project read-only.
+const FALLBACK_DB_DIR = path.join(os.tmpdir(), "fondante-demo-data");
+
+let DB_DIR = PRIMARY_DB_DIR;
+let DB_PATH = path.join(DB_DIR, "db.json");
+
+function isReadOnlyFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EROFS" || code === "EACCES" || code === "EPERM";
+}
 
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -285,7 +296,7 @@ function normalizeDb(db: DemoDb): DemoDb {
   return db;
 }
 
-async function persist(db: DemoDb) {
+async function writeDb(db: DemoDb) {
   await fs.mkdir(DB_DIR, { recursive: true });
   // Tulis ke file sementara lalu rename agar pembaca tidak pernah melihat
   // JSON setengah jadi saat ada request bersamaan.
@@ -295,6 +306,24 @@ async function persist(db: DemoDb) {
     await fs.rename(tempPath, DB_PATH);
   } catch (error) {
     await fs.unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function persist(db: DemoDb) {
+  try {
+    await writeDb(db);
+  } catch (error) {
+    if (DB_DIR !== FALLBACK_DB_DIR && isReadOnlyFsError(error)) {
+      DB_DIR = FALLBACK_DB_DIR;
+      DB_PATH = path.join(DB_DIR, "db.json");
+      console.warn(
+        "Mode Demo: folder .data tidak bisa ditulis (filesystem read-only). " +
+          "Data sementara disimpan di " + FALLBACK_DB_DIR + ". Gunakan Supabase untuk data permanen.",
+      );
+      await writeDb(db);
+      return;
+    }
     throw error;
   }
 }
