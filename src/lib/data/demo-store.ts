@@ -43,7 +43,8 @@ let DB_PATH = path.join(DB_DIR, "db.json");
 
 function isReadOnlyFsError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EROFS" || code === "EACCES" || code === "EPERM";
+  // Vercel mengembalikan ENOENT (bukan EROFS) saat membuat folder di /var/task.
+  return code === "EROFS" || code === "EACCES" || code === "EPERM" || code === "ENOENT";
 }
 
 let queue: Promise<unknown> = Promise.resolve();
